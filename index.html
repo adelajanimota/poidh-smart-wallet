@@ -1,0 +1,56 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>poidh Smart Wallet — make it happen from Safe / 4337 / 7702</title>
+<meta property="og:title" content="poidh Smart Wallet"><meta property="og:description" content="Paste a poidh draft, fund and manage it from your smart wallet. Non-custodial, unmodified poidh contracts.">
+<meta property="og:image" content="og.png"><meta name="twitter:card" content="summary_large_image">
+<style>body{font-family:Inter,system-ui,sans-serif;background:#0b0f14;color:#e8f0e8;margin:0}main{max-width:880px;margin:auto;padding:32px 20px}h1{font-size:44px;line-height:1} .card{background:#131a22;border:1px solid #263241;border-radius:16px;padding:20px;margin:16px 0}input,textarea,select{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #334155;background:#0b0f14;color:#fff;margin:6px 0 12px}button{background:#b6f09c;color:#10200a;border:0;padding:12px 18px;border-radius:999px;font-weight:700;cursor:pointer;margin:4px}button.alt{background:#1e293b;color:#fff}code{color:#b6f09c;word-break:break-all}pre{white-space:pre-wrap;background:#0b0f14;padding:12px;border-radius:10px;overflow:auto}.muted{color:#94a3b8}a{color:#b6f09c}</style></head>
+<body><main><p>📸 poidh × smart wallets</p><h1>Fund poidh from your smart wallet.</h1>
+<p class="muted">Paste a draft URL, connect Safe / ERC-4337 / EIP-7702, create & manage the bounty, NFT lands in your smart wallet. Non-custodial. Unmodified PoidhV3 on Base <code>0x5555Fa783936C260f77385b4E153B9725feF1719</code>.</p>
+<p><a href="https://poidh.xyz/base/bounty/1608">Built for poidh bounty #1608</a> · <a href="https://docs.poidh.xyz/">poidh docs</a></p>
+<div class="card"><h2>1. Draft</h2><input id="draft" value="https://poidh.xyz/d/bafkreibk5inddzrd6obxrrc4jlih3icpdsoperai7w3a2upak72fhjkgkm"><button onclick="loadDraft()">Load draft</button>
+<label>Title<input id="title"></label><label>Description<textarea id="desc" rows="5"></textarea></label>
+<label>Amount ETH<input id="amt" value="0.001"></label><label>Type<select id="kind"><option value="createSoloBounty">Solo</option><option value="createOpenBounty">Open (co-fund + vote)</option></select></label></div>
+<div class="card"><h2>2. Smart wallet</h2><button onclick="connect()">Connect wallet</button><button class="alt" onclick="exportSafe()">Export Safe Tx Builder JSON</button><p id="wallet" class="muted">Not connected. Works in Safe App iframe, Coinbase Smart Wallet, Ambire, MetaMask 7702.</p>
+<p class="muted">How: PoidhV3 requires <code>msg.sender == tx.origin</code>. EIP-7702 accounts pass directly. Contract wallets (Safe/4337) fund a one-shot operator generated in your browser with exactly bounty + gas buffer; operator creates/accepts, then transfers claim NFT + sweeps dust back to your smart wallet. Key never leaves this page, zeroised after use. You approve every funding tx.</p>
+<button onclick="createBounty()">Create / fund bounty</button></div>
+<div class="card"><h2>3. Manage</h2><label>On-chain bounty ID<input id="bid" type="number"></label><label>Claim ID<input id="cid" type="number"></label>
+<button onclick="manage('acceptClaim')">Confirm winner (solo)</button><button class="alt" onclick="manage('submitClaimForVote')">Nominate for vote (open)</button>
+<button class="alt" onclick="vote(true)">Vote yes</button><button class="alt" onclick="deliverNFT()">Deliver NFT to smart wallet</button></div>
+<div class="card"><h2>Log</h2><pre id="log">Ready.</pre></div>
+</main><script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
+<script>
+const POIDH="0x5555Fa783936C260f77385b4E153B9725feF1719", NFT="0x27E117Cc9A8DA363442e7Bd0618939E3EEEACF6A", BASE=8453;
+const ABI=["function createSoloBounty(string,string) payable","function createOpenBounty(string,string) payable","function acceptClaim(uint256,uint256)","function submitClaimForVote(uint256,uint256)","function voteClaim(uint256,bool)","function bountyCounter() view returns(uint256)"];
+const NFTABI=["function transferFrom(address,address,uint256)","function ownerOf(uint256) view returns(address)"];
+let provider,signer,account,operator=null;
+const log=m=>{document.getElementById('log').textContent+="\n"+m};
+async function loadDraft(){const u=draft.value.trim(),cid=u.split('/d/')[1]?.split(/[?#]/)[0];if(!cid)return log('No CID in draft URL');
+ for(const g of [`https://ipfs.io/ipfs/${cid}`,`https://dweb.link/ipfs/${cid}`]){try{const r=await fetch(g);if(!r.ok)continue;const j=await r.json();title.value=j.title||j.name||'';desc.value=j.description||'';if(j.amount)amt.value=j.amount;log('Draft loaded: '+title.value);return}catch(e){}}
+ log('Draft fetch failed — paste title/description manually. CID '+cid)}
+async function connect(){if(!window.ethereum)return log('No wallet found — open in Safe / Coinbase Wallet / MetaMask browser');
+ provider=new ethers.BrowserProvider(window.ethereum);await provider.send('eth_requestAccounts',[]);
+ try{await provider.send('wallet_switchEthereumChain',[{chainId:'0x2105'}])}catch(e){}
+ signer=await provider.getSigner();account=await signer.getAddress();
+ const code=await provider.getCode(account);const kind=code==='0x'?'EOA':code.toLowerCase().startsWith('0xef0100')?'EIP-7702 smart account (direct)':'contract smart wallet (operator sleeve)';
+ wallet.textContent=account+' — '+kind;log('Connected '+account+' '+kind)}
+async function ensureOperator(valueWei){ // contract wallets only
+ if(!operator){operator=ethers.Wallet.createRandom().connect(provider);log('One-shot operator '+operator.address+' (browser-only)')}
+ const need=valueWei+ethers.parseEther('0.0005');const bal=await provider.getBalance(operator.address);
+ if(bal<need){log('Funding operator exactly '+(ethers.formatEther(need-bal))+' ETH from smart wallet — approve in wallet');
+  const tx=await signer.sendTransaction({to:operator.address,value:need-bal});await tx.wait();log('Operator funded '+tx.hash)}return operator}
+async function actor(valueWei=0n){await connect();const code=await provider.getCode(account);
+ if(code==='0x'||code.toLowerCase().startsWith('0xef0100'))return signer;return ensureOperator(valueWei)}
+async function createBounty(){try{const v=ethers.parseEther(amt.value);const a=await actor(v);
+ const c=new ethers.Contract(POIDH,ABI,a);const tx=await c[kind.value](title.value,desc.value,{value:v});log('Create tx '+tx.hash);await tx.wait();log('Bounty created. Check poidh.xyz — NFT will be delivered to '+account+' on accept.')}catch(e){log('Error: '+(e.shortMessage||e.message))}}
+async function manage(fn){try{const a=await actor();const c=new ethers.Contract(POIDH,ABI,a);
+ const tx=await c[fn](bid.value,cid.value);log(fn+' tx '+tx.hash);await tx.wait();log('Done. Now Deliver NFT.')}catch(e){log('Error: '+(e.shortMessage||e.message))}}
+async function vote(y){try{const a=await actor();const c=new ethers.Contract(POIDH,ABI,a);const tx=await c.voteClaim(bid.value,y);await tx.wait();log('Voted '+tx.hash)}catch(e){log('Error: '+(e.shortMessage||e.message))}}
+async function deliverNFT(){try{if(!operator)return log('No operator in this session — NFT already with issuer wallet if direct/7702');
+ const nft=new ethers.Contract(NFT,NFTABI,operator);const owner=await nft.ownerOf(cid.value);log('NFT owner '+owner);
+ if(owner.toLowerCase()!==account.toLowerCase()){const tx=await nft.transferFrom(operator.address,account,cid.value);await tx.wait();log('NFT delivered to smart wallet '+tx.hash)}
+ const bal=await provider.getBalance(operator.address);if(bal>0n){const fee=21000n*(await provider.getFeeData()).gasPrice;if(bal>fee){const tx=await operator.sendTransaction({to:account,value:bal-fee});await tx.wait();log('Dust swept '+tx.hash)}}
+ operator=null;log('Operator zeroised.')}catch(e){log('Error: '+(e.shortMessage||e.message))}}
+function exportSafe(){const iface=new ethers.Interface(ABI);const data=iface.encodeFunctionData(kind.value,[title.value,desc.value]);
+ const j={version:'1.0',chainId:'8453',createdAt:Date.now(),meta:{name:'poidh bounty',description:'Fund operator sleeve first — direct Safe call reverts ContractsCannotCreateBounties'},transactions:[{to:POIDH,value:ethers.parseEther(amt.value||'0').toString(),data}]};
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,2)],{type:'application/json'}));a.download='safe-poidh.json';a.click();log('Safe JSON exported (note operator step in meta)')}
+loadDraft();
+</script></body></html>
